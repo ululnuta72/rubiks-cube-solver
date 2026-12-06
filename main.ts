@@ -3,7 +3,9 @@
 // gathers the four slice edges into the UD slice, phase 2 permutes within
 // the UD subgroup. Phase 1 enumerates many solutions at growing depth and
 // keeps the shortest total, budgeted by node counts only (never the clock),
-// so two executions write identical bytes.
+// so two executions write identical bytes. The search runs on all three
+// subgroup axes by rotating the cube (see the rotation helpers below) and
+// keeps the shortest total across axes, direct and inverted.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -316,13 +318,82 @@ function simplify(moves) {
   return seq.map(([f, p]) => F[f] + (p === 1 ? '' : p === 2 ? '2' : "'"));
 }
 
+// Whole-cube rotations let the same UD two-phase search run on the RL and
+// FB subgroups: rotate the cube, solve, and rotate the moves back. A
+// rotation conjugates the cube, so the mapped-back moves solve the
+// original; the shortest of the three axes (each also tried inverted)
+// is kept.
+function toFacelets(c) {
+  const s = new Array(54);
+  for (let fi = 0; fi < 6; fi++) s[9 * fi + 4] = F[fi];
+  for (let i = 0; i < 8; i++) {
+    const home = c.cp[i];
+    for (let j = 0; j < 3; j++) s[CORNER_FL[i][j]] = CORNER_COL[home][(j - c.co[i] + 3) % 3];
+  }
+  for (let i = 0; i < 12; i++) {
+    const home = c.ep[i];
+    s[EDGE_FL[i][0]] = EDGE_COL[home][c.eo[i]];
+    s[EDGE_FL[i][1]] = EDGE_COL[home][1 - c.eo[i]];
+  }
+  return s.join('');
+}
+const FACE_NORM = { U: [0, 1, 0], R: [1, 0, 0], F: [0, 0, 1], D: [0, -1, 0], L: [-1, 0, 0], B: [0, 0, -1] };
+function makeRotation(fn) {
+  const pos = [], norm = [], lookup = new Map();
+  for (const f of F) {
+    for (let n = 1; n <= 9; n++) {
+      const row = ((n - 1) / 3) | 0, col = (n - 1) % 3;
+      let p;
+      if (f === 'U') p = [col - 1, 1, row - 1];
+      else if (f === 'D') p = [col - 1, -1, 1 - row];
+      else if (f === 'F') p = [col - 1, 1 - row, 1];
+      else if (f === 'B') p = [1 - col, 1 - row, -1];
+      else if (f === 'R') p = [1, 1 - row, 1 - col];
+      else p = [-1, 1 - row, col - 1];
+      lookup.set(p.join(',') + '|' + FACE_NORM[f].join(','), pos.length);
+      pos.push(p); norm.push(FACE_NORM[f]);
+    }
+  }
+  const perm = new Array(54);
+  for (let i = 0; i < 54; i++) perm[i] = lookup.get(fn(pos[i]).join(',') + '|' + fn(norm[i]).join(','));
+  const facePerm = [];
+  for (let fi = 0; fi < 6; fi++) {
+    const n2 = fn(FACE_NORM[F[fi]]).join(',');
+    facePerm[fi] = F.split('').findIndex((f) => FACE_NORM[f].join(',') === n2);
+  }
+  const invFacePerm = [];
+  facePerm.forEach((v, i) => { invFacePerm[v] = i; });
+  return { perm, facePerm, invFacePerm };
+}
+const ROTATIONS = [
+  null,
+  makeRotation(([x, y, z]) => [y, -x, z]), // UD axis -> RL axis
+  makeRotation(([x, y, z]) => [x, -z, y]), // UD axis -> FB axis
+];
+function rotateCube(c, rot) {
+  const s = toFacelets(c);
+  const out = new Array(54);
+  for (let p = 0; p < 54; p++) out[rot.perm[p]] = F[rot.facePerm[F.indexOf(s[p])]];
+  return fromFacelets(out.join(''));
+}
+function unrotateMoves(moves, rot) {
+  return moves.map((m) => rot.invFacePerm[(m / 3) | 0] * 3 + (m % 3));
+}
+
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 for (const id of readdirSync(I).sort()) {
   const cube = fromFacelets(readFileSync(join(I, id, 'cube.txt'), 'utf8').trim());
-  const direct = solveCube(cube);
-  const viaInverse = invertMoves(solveCube(inverseCube(cube)));
-  const moves = simplify(viaInverse.length < direct.length ? viaInverse : direct);
+  let bestMoves = null;
+  for (const rot of ROTATIONS) {
+    const c2 = rot ? rotateCube(cube, rot) : cube;
+    const direct = solveCube(c2);
+    const viaInverse = invertMoves(solveCube(inverseCube(c2)));
+    let cand = viaInverse.length < direct.length ? viaInverse : direct;
+    if (rot) cand = unrotateMoves(cand, rot);
+    const simplified = simplify(cand);
+    if (!bestMoves || simplified.length < bestMoves.length) bestMoves = simplified;
+  }
   mkdirSync(join(O, id), { recursive: true });
-  writeFileSync(join(O, id, 'solution.txt'), moves.join(' ') + '\n');
+  writeFileSync(join(O, id, 'solution.txt'), bestMoves.join(' ') + '\n');
 }
