@@ -190,6 +190,10 @@ const ALL_MOVES = Array.from({ length: 18 }, (_, i) => i);
 const PHASE2_MOVES = [0, 1, 2, 9, 10, 11, 4, 7, 13, 16]; // U U2 U' D D2 D' R2 F2 L2 B2
 const pruneTwistSlice = buildPrune(2187, twistMove, 495, sliceMove, ALL_MOVES);
 const pruneFlipSlice = buildPrune(2048, flipMove, 495, sliceMove, ALL_MOVES);
+// A third phase-1 bound over flip x twist: with the two slice bounds it
+// cuts the phase-1 tree enough that a smaller node budget finds shorter
+// totals (practice 698131 -> 702992, verified locally 2026-12-06).
+const pruneFlipTwist = buildPrune(2048, flipMove, 2187, twistMove, ALL_MOVES);
 const pruneCornerSlice = buildPrune(40320, cornerPermMove, 24, slicePermMove, PHASE2_MOVES);
 const pruneEdgeSlice = buildPrune(40320, edgePermMove, 24, slicePermMove, PHASE2_MOVES);
 
@@ -229,10 +233,10 @@ function searchPhase2(cp0, ep0, sp0, limit, budget) {
 
 function solveCube(cube) {
   const twist = twistOf(cube), flip = flipOf(cube), slice = sliceOf(cube);
-  const lb1 = Math.max(pruneTwistSlice[twist * 495 + slice], pruneFlipSlice[flip * 495 + slice]);
+  const lb1 = Math.max(pruneTwistSlice[twist * 495 + slice], pruneFlipSlice[flip * 495 + slice], pruneFlipTwist[flip * 2187 + twist]);
   let best = null;
   let bestLen = 23; // any solution of at most 22 counts
-  const budget = { nodes: 9000000 };
+  const budget = { nodes: 6000000 };
   const path1 = [];
 
   function tryPhase2() {
@@ -250,7 +254,7 @@ function solveCube(cube) {
 
   function dfs1(tw, fl, sl, depth, limit, prev) {
     if (budget.nodes-- <= 0) return;
-    const lb = Math.max(pruneTwistSlice[tw * 495 + sl], pruneFlipSlice[fl * 495 + sl]);
+    const lb = Math.max(pruneTwistSlice[tw * 495 + sl], pruneFlipSlice[fl * 495 + sl], pruneFlipTwist[fl * 2187 + tw]);
     if (depth + lb > limit) return;
     if (lb === 0) { tryPhase2(); return; }
     if (depth >= limit) return;
